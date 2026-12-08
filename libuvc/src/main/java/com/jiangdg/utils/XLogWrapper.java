@@ -1,158 +1,66 @@
 package com.jiangdg.utils;
 
 import android.app.Application;
-import android.content.Context;
-import android.content.pm.PackageManager;
-import android.text.TextUtils;
 import android.util.Log;
-
-import androidx.annotation.NonNull;
-
-import com.elvishew.xlog.LogConfiguration;
-import com.elvishew.xlog.LogLevel;
-import com.elvishew.xlog.XLog;
-import com.elvishew.xlog.flattener.PatternFlattener;
-import com.elvishew.xlog.printer.AndroidPrinter;
-import com.elvishew.xlog.printer.file.FilePrinter;
-import com.elvishew.xlog.printer.file.naming.FileNameGenerator;
-
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.Locale;
-import java.util.TimeZone;
 
 /**
  * X Log wrapper
  *
  * @author Created by jiangdg on 2022/7/19
+ *
+ * Replaced for Roboflow (WHT-695, see ../../../../../../VENDORED.md): upstream
+ * routes through com.elvishew:xlog, with an optional file printer. This copy
+ * keeps the same public methods and calls android.util.Log directly, so the
+ * module needs no xlog dependency and writes no log files. init() does
+ * nothing. One of three changes to the vendored code; VENDORED.md lists them.
+ *
+ * v, d and i are quiet unless asked for: USBMonitor's DEBUG is true and its
+ * device check runs every 2 to 5 s for the life of the process, so they would
+ * fill logcat. `adb shell setprop log.tag.RfUvc DEBUG` turns them on. w and
+ * e always log.
  */
 public class XLogWrapper {
-    private static final String TAG = "AUSBC";
-    private static final String FLATTERER = "{d yyyy-MM-dd HH:mm:ss.SSS} {l}/{t}: {m}";
-    private static boolean mHasInit;
+    /** The tag whose level turns v, d and i on: `setprop log.tag.RfUvc DEBUG`. */
+    private static final String GATE = "RfUvc";
 
     public static void init(Application application, String folderPath) {
-        AndroidPrinter androidPrinter = new AndroidPrinter(true);
-        LogConfiguration config = new LogConfiguration.Builder().logLevel(LogLevel.ALL)
-                .tag(TAG)
-                .disableStackTrace().build();
-        String path = TextUtils.isEmpty(folderPath) ? application.getExternalFilesDir(null).getPath() : folderPath;
-        path = TextUtils.isEmpty(path) ? application.getFilesDir().getPath(): path;
-        FilePrinter filePrinter = new FilePrinter.Builder(path)
-                .fileNameGenerator(new MyFileNameGenerator(application))
-                .flattener(new MyFlatterer(FLATTERER))
-                .build();
-        XLog.init(config, androidPrinter, filePrinter);
-        mHasInit = true;
+        // Nothing to set up: every call below goes straight to android.util.Log.
+    }
+
+    /** Every tag logs INFO and above by default, so the gate is DEBUG: off unless set. */
+    private static boolean chatty() {
+        return Log.isLoggable(GATE, Log.DEBUG);
     }
 
     public static void v(String tag, String msg) {
-        if (mHasInit) {
-            XLog.v( "[" + tag + "]  " +msg);
-            return;
-        }
-        Log.v(tag,  "" +msg);
+        if (chatty()) Log.v(tag, "" + msg);
     }
 
     public static void i(String tag, String msg) {
-        if (mHasInit) {
-            XLog.i( "[" + tag + "]  " +msg);
-            return;
-        }
-        Log.i(tag,  "" +msg);
+        if (chatty()) Log.i(tag, "" + msg);
     }
 
     public static void d(String tag, String msg) {
-        if (mHasInit) {
-            XLog.d( "[" + tag + "]  " +msg);
-            return;
-        }
-        Log.d(tag,  "" +msg);
+        if (chatty()) Log.d(tag, "" + msg);
     }
 
     public static void w(String tag, String msg) {
-        if (mHasInit) {
-            XLog.w( "[" + tag + "]  " +msg);
-            return;
-        }
-        Log.w(tag,  "" +msg);
+        Log.w(tag, "" + msg);
     }
 
     public static void w(String tag, String msg, Throwable throwable) {
-        if (mHasInit) {
-            XLog.w( "[" + tag + "]  " +msg, throwable);
-            return;
-        }
-        Log.w(tag,  msg, throwable);
+        Log.w(tag, msg, throwable);
     }
 
     public static void w(String tag, Throwable throwable) {
-        if (mHasInit) {
-            XLog.w("[" + tag, throwable);
-            return;
-        }
-        Log.w(tag,"" , throwable);
+        Log.w(tag, "", throwable);
     }
 
     public static void e(String tag, String msg) {
-        if (mHasInit) {
-            XLog.e("[" + tag + "]  " +msg);
-            return;
-        }
-        Log.e(tag,  "" +msg);
+        Log.e(tag, "" + msg);
     }
 
     public static void e(String tag, String msg, Throwable throwable) {
-        if (mHasInit) {
-            XLog.e("[" + tag + "]  " +msg, throwable);
-            return;
-        }
-        Log.e(tag,  "" +msg, throwable);
-    }
-
-    static class MyFileNameGenerator implements FileNameGenerator {
-        private final Context mCtx;
-
-        public MyFileNameGenerator(Context context) {
-            this.mCtx = context;
-        }
-
-        private final ThreadLocal<SimpleDateFormat> mLocalDateFormat = new ThreadLocal<SimpleDateFormat>() {
-            @NonNull
-            @Override
-            protected SimpleDateFormat initialValue() {
-                return new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-            }
-        };
-
-        @Override
-        public boolean isFileNameChangeable() {
-            return true;
-        }
-
-        @Override
-        public String generateFileName(int logLevel, long timestamp) {
-            SimpleDateFormat sdf = mLocalDateFormat.get();
-            sdf.setTimeZone(TimeZone.getDefault());
-            String dateStr = sdf.format(new Date(timestamp));
-            return "AUSBC_v" + getVerName() + "_" + dateStr + ".log";
-        }
-
-        private String getVerName() {
-            String verName = "";
-            try {
-                verName = mCtx.getPackageManager().
-                        getPackageInfo(mCtx.getPackageName(), 0).versionName;
-            } catch (PackageManager.NameNotFoundException e) {
-                e.printStackTrace();
-            }
-            return verName;
-        }
-    }
-
-    static class MyFlatterer extends PatternFlattener {
-        public MyFlatterer(String pattern) {
-            super(pattern);
-        }
+        Log.e(tag, "" + msg, throwable);
     }
 }

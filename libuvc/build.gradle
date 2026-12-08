@@ -18,12 +18,28 @@ android {
 		targetCompatibility rootProject.ext.javaTargetCompatibility
 	}
 
+	// The released AAR (.github/workflows/release-aar.yml) is built with the
+	// settings of the app that ships it, Roboflow's video connector: its React
+	// Native NDK, its minSdk, all four ABIs, and 16 KB pages (Android 15+), which
+	// NDK r27 turns into -z max-page-size=16384. The release notes repeat these
+	// so a user replacing libusb100.so under LGPL-2.1 can build a compatible one.
+	ndkVersion = '27.1.12297006'
+
 	defaultConfig {
-		minSdkVersion rootProject.ext.minSdkVersion
-		ndkVersion rootProject.ext.ndkVersion
+		minSdkVersion 24
 
 		ndk {
 			abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'
+		}
+		externalNativeBuild {
+			ndkBuild {
+				arguments 'APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true'
+				// NDK r27's yasm (libjpeg-turbo's x86 SIMD) is an x86_64 binary. On an
+				// Apple Silicon Mac without Rosetta, pass a native one: -Pyasm=$(which yasm)
+				if (project.hasProperty('yasm')) {
+					arguments "TARGET_ASM=${project.property('yasm')}"
+				}
+			}
 		}
 	}
 
@@ -53,8 +69,9 @@ android {
 
 dependencies {
 	implementation fileTree(dir: new File(buildDir, 'libs'), include: '*.jar')
-	implementation "androidx.appcompat:appcompat:${androidXVersion}"
-	implementation 'com.elvishew:xlog:1.11.1'
+	// XLogWrapper logs straight to android.util.Log, so no xlog. Nothing in the
+	// module uses appcompat; androidx.annotation is all it needs.
+	implementation 'androidx.annotation:annotation:1.9.1'
 }
 
 afterEvaluate {
