@@ -1,0 +1,81 @@
+# Builds the libuvc module into an AAR and attaches it, with its SHA-256, to the
+# GitHub release of the tag it was built from. Roboflow's video connector app
+# ships that AAR as is, so the tag is the exact corresponding source of the
+# libusb100.so inside it (LGPL-2.1).
+#
+# Runs on a pushed tag rf-*, or by hand for an existing tag. Never on pull
+# requests: the runner is not offered to code from outside the repository.
+name: Release AAR
+
+on:
+  push:
+    tags: ['rf-*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing tag to build and attach the AAR to
+        required: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-aar-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  aar:
+    runs-on: depot-ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
+      NDK_VERSION: 27.1.12297006
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.TAG }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Install the NDK
+        run: |
+          test -n "$ANDROID_HOME" || { echo "ANDROID_HOME is not set on this runner" >&2; exit 1; }
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | sort -V | tail -1)
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "ndk;$NDK_VERSION" > /dev/null
+          echo "sdk.dir=$ANDROID_HOME" > local.properties
+      - name: Build
+        run: ./gradlew :libuvc:assembleRelease --console=plain --no-daemon
+      - name: Name and hash
+        run: |
+          mkdir dist
+          cp libuvc/build/outputs/aar/libuvc-release.aar "dist/libuvc-$TAG.aar"
+          (cd dist && sha256sum "libuvc-$TAG.aar" > "libuvc-$TAG.aar.sha256")
+          cat dist/*.sha256
+          unzip -l "dist/libuvc-$TAG.aar"
+      - name: Attach to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          The libuvc module of AndroidUSBCamera with Roboflow's fixes, built from this tag by
+          [this run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+
+          \`libuvc-$TAG.aar\` holds \`libUVCCamera.so\`, \`libuvc.so\`, \`libjpeg-turbo313.so\` and
+          \`libusb100.so\` for armeabi-v7a, arm64-v8a, x86 and x86_64, and the module's Java classes.
+          libusb is LGPL-2.1 and is only ever the shared library \`libusb100.so\`: the other
+          libraries load it by name, so it can be replaced.
+
+          Built with: NDK $NDK_VERSION, \`APP_PLATFORM=android-24\` (minSdk 24),
+          \`APP_SUPPORT_FLEXIBLE_PAGE_SIZES=true\` (16 KB pages), \`APP_OPTIM := release\`
+          (\`libuvc/src/main/jni/Application.mk\`), libusb's flags as written in
+          \`libuvc/src/main/jni/libusb/android/jni/libusb.mk\`. Rebuild with
+          \`./gradlew :libuvc:assembleRelease\` at this tag. A replacement \`libusb100.so\` keeps
+          that soname and libusb 1.0's ABI with the Android additions (\`libusb_set_device_fd\`).
+          NOTES
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes.md
+          fi
