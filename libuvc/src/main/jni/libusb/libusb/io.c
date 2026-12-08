@@ -19,6 +19,12 @@
  * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA
  */
 
+/*
+ * Changed by Roboflow on 2026-12-08: libusb_free_transfer() no longer writes
+ * transfer->user_data after freeing the transfer (one line removed). The other
+ * differences from stock libusb 1.0.19 in this file are UVCCamera's, marked XXX.
+ */
+
 #include "config.h"
 #include <assert.h>		// XXX add assert for debugging
 #include <errno.h>
